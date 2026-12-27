@@ -3,15 +3,45 @@
   const URL_BASE = 'https://hypzysgjpsgmzkztytsq.supabase.co';const API_KEY = 'sb_publishable_8Ql_sMjbEAuYwbyoBQzZIA_LS7fJOq7';
   const SESSION_KEY = 'CF_MANT_SUPABASE_SESSION_V1';
   let session = null;
+// El acceso no depende de que haya espacio en localStorage.
+function cfReadSession(key){
+  let best=null;
+  for(const name of ['localStorage','sessionStorage']){
+    try{
+      const value=JSON.parse(globalThis[name].getItem(key)||'null');
+      if(value?.access_token&&value?.refresh_token&&(!best||Number(value.expires_at)>=Number(best.expires_at)))best=value;
+    }catch(e){console.warn('No se pudo leer la sesión',name,e.name)}
+  }
+  return best;
+}
+function cfStoreSession(key,value){
+  const token={access_token:value.access_token,refresh_token:value.refresh_token,expires_at:value.expires_at};
+  for(const name of ['localStorage','sessionStorage']){
+    try{globalThis[name].setItem(key,JSON.stringify(token));if(name==='localStorage'){try{globalThis.sessionStorage.removeItem(key)}catch(e){}}return true}
+    catch(e){console.warn('Sesión sin persistencia en',name,e.name)}
+  }
+  // Se conserva la sesión autenticada en memoria mientras esta página esté abierta.
+  return false;
+}
+function cfClearSession(key){
+  for(const name of ['localStorage','sessionStorage']){
+    try{globalThis[name].removeItem(key)}catch(e){console.warn('No se pudo limpiar la sesión',name,e.name)}
+  }
+}
+function cfChooseSession(memory,key){
+  const stored=cfReadSession(key);
+  return memory&&(!stored||Number(memory.expires_at)>=Number(stored.expires_at))?memory:stored;
+}
+
   const el = id => document.getElementById(id);
 
   function storeSession(data) {
     session = {...data, expires_at: Math.floor(Date.now() / 1000) + data.expires_in};
-    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    cfStoreSession(SESSION_KEY,session);
   }
   async function validSession() {
     try {
-      const s = session || JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+      const s = cfChooseSession(session,SESSION_KEY);
       if (!s) return false;
       if (s.expires_at > Date.now() / 1000 + 60) { session = s; return true; }
       const r = await fetch(URL_BASE + '/auth/v1/token?grant_type=refresh_token', {
@@ -20,7 +50,7 @@
       });
       if (!r.ok) throw Error('Sesión vencida');
       storeSession(await r.json()); return true;
-    } catch (e) { session = null; localStorage.removeItem(SESSION_KEY); return false; }
+    } catch (e) { session = null; cfClearSession(SESSION_KEY); return false; }
   }
   async function login() {
     if (await validSession()) return;
@@ -96,7 +126,7 @@
   function baselines() { try { return JSON.parse(localStorage.getItem(BASELINE_KEY) || '{}'); } catch { return {}; } }
   function rememberBaseline(id, record) {
     const b = baselines(); b[id] = canonical(record);
-    localStorage.setItem(BASELINE_KEY, JSON.stringify(b));
+    try{localStorage.setItem(BASELINE_KEY, JSON.stringify(b));}catch(e){console.warn('No se pudo guardar el control de versiones; se conservará la protección de conflictos',e.name);}
   }
   async function syncNow() {
     const button = el('cfSyncBtn'); button.disabled = true; button.textContent = 'Sincronizando…';

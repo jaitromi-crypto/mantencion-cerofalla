@@ -5,13 +5,14 @@
   let session = null;
   const el = id => document.getElementById(id);
 
-  function storeSession(data) {
+  async function storeSession(data) {
     session = {...data, expires_at: Math.floor(Date.now() / 1000) + data.expires_in};
-    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    await CFStore.setItem(SESSION_KEY, JSON.stringify(session));
   }
   async function validSession() {
+    await CFStore.ready;
     try {
-      const s = session || JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+      const s = session || JSON.parse(CFStore.getItem(SESSION_KEY) || 'null');
       if (!s) return false;
       if (s.expires_at > Date.now() / 1000 + 60) { session = s; return true; }
       const r = await fetch(URL_BASE + '/auth/v1/token?grant_type=refresh_token', {
@@ -19,8 +20,8 @@
         body: JSON.stringify({refresh_token: s.refresh_token})
       });
       if (!r.ok) throw Error('Sesión vencida');
-      storeSession(await r.json()); return true;
-    } catch (e) { session = null; localStorage.removeItem(SESSION_KEY); return false; }
+      await storeSession(await r.json()); return true;
+    } catch (e) { session = null; await CFStore.removeItem(SESSION_KEY); return false; }
   }
   async function login() {
     if (await validSession()) return;
@@ -39,7 +40,7 @@
             body: JSON.stringify({email: form.querySelector('[type=email]').value.trim(), password: form.querySelector('[type=password]').value})
           });
           if (!response.ok) throw Error('Correo o contraseña incorrectos');
-          storeSession(await response.json()); overlay.remove(); resolve();
+          await storeSession(await response.json()); overlay.remove(); resolve();
         } catch (error) { msg.textContent = error.message; }
       };
     });
@@ -71,7 +72,7 @@
     const all = records(), index = all.findIndex(x => x.id === record.id);
     if (index < 0) all.unshift(lightRecord(record));
     else all[index] = lightRecord(record);
-    writeRecords(all);
+    await writeRecords(all);
   }
   // Comparación semántica: ignora fecha de guardado y campos vacíos equivalentes.
   function canonical(record) {
@@ -93,10 +94,10 @@
     return JSON.stringify(clean(record));
   }
   const BASELINE_KEY = 'CF_MANT_CLOUD_BASELINES_V1';
-  function baselines() { try { return JSON.parse(localStorage.getItem(BASELINE_KEY) || '{}'); } catch { return {}; } }
-  function rememberBaseline(id, record) {
+  function baselines() { try { return JSON.parse(CFStore.getItem(BASELINE_KEY) || '{}'); } catch { return {}; } }
+  async function rememberBaseline(id, record) {
     const b = baselines(); b[id] = canonical(record);
-    localStorage.setItem(BASELINE_KEY, JSON.stringify(b));
+    await CFStore.setItem(BASELINE_KEY, JSON.stringify(b));
   }
   async function syncNow() {
     const button = el('cfSyncBtn'); button.disabled = true; button.textContent = 'Sincronizando…';
@@ -110,13 +111,13 @@
         const full = await idbGet(summary.id) || summary;
         const remote = remoteById.get(summary.id);
         if (!remote) {
-          await uploadRecord(full); rememberBaseline(full.id, full); uploaded++;
+          await uploadRecord(full); await rememberBaseline(full.id, full); uploaded++;
         } else if (canonical(full) === canonical(remote)) {
-          rememberBaseline(full.id, remote); identical++;
+          await rememberBaseline(full.id, remote); identical++;
         } else if (base[full.id] && base[full.id] === canonical(remote)) {
-          await uploadRecord(full); rememberBaseline(full.id, full); uploaded++;
+          await uploadRecord(full); await rememberBaseline(full.id, full); uploaded++;
         } else if (base[full.id] && base[full.id] === canonical(full)) {
-          await keepLocal(remote); rememberBaseline(remote.id, remote); downloaded++;
+          await keepLocal(remote); await rememberBaseline(remote.id, remote); downloaded++;
         } else {
           conflicts++;
           console.warn('Mantención con versiones distintas protegidas:', full.id);
@@ -125,7 +126,7 @@
       for (const row of cloud) {
         const record = row.datos;
         if (!records().some(x => x.id === record.id)) {
-          await keepLocal(record); rememberBaseline(record.id, record); downloaded++;
+          await keepLocal(record); await rememberBaseline(record.id, record); downloaded++;
         }
       }
       renderHistory();
@@ -170,7 +171,7 @@
           skipped++; continue;
         }
         await keepLocal(fresh);
-        rememberBaseline(fresh.id, fresh);
+        await rememberBaseline(fresh.id, fresh);
         resolved++;
       }
       renderHistory();
@@ -221,7 +222,7 @@
           '&select=datos,actualizado_en&limit=1');
         const row = rows[0], base = baselines()[id];
         if (row && canonical(row.datos) === canonical(record)) {
-          rememberBaseline(id, row.datos);
+          await rememberBaseline(id, row.datos);
           if (state) state.textContent = 'Guardado en nube ✓';
           return;
         }
@@ -243,7 +244,7 @@
             body: JSON.stringify({id, datos: record, actualizado_en: record.updated})
           });
         }
-        rememberBaseline(id, record);
+        await rememberBaseline(id, record);
         if (state) state.textContent = 'Guardado en nube ✓';
       } catch (error) {
         console.warn('Guardado local conservado; nube pendiente:', error);

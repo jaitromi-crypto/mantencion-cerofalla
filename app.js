@@ -2,15 +2,15 @@ const SECTIONS={"REVISIÓN EXTERNA Y CARROCERÍA":["Óxidos visibles","Vidrios, 
 const DB='CF_MANT_V5',ACTIVE='CF_MANT_ACTIVE_V5';let current=null,timer=null;
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const slug=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'_').toLowerCase();
-function records(){try{const x=JSON.parse(localStorage.getItem(DB)||'[]');return Array.isArray(x)?x:[]}catch(e){return[]}}
-function writeRecords(a){localStorage.setItem(DB,JSON.stringify(a))}
+function records(){try{const x=JSON.parse(CFStore.getItem(DB)||'[]');return Array.isArray(x)?x:[]}catch(e){return[]}}
+async function writeRecords(a){await CFStore.setItem(DB,JSON.stringify(a))}
 const IDB_NAME='CF_MANT_DB_V1',IDB_STORE='records';
 function idbOpen(){return new Promise((resolve,reject)=>{const r=indexedDB.open(IDB_NAME,1);r.onupgradeneeded=()=>{const db=r.result;if(!db.objectStoreNames.contains(IDB_STORE))db.createObjectStore(IDB_STORE,{keyPath:'id'})};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
 async function idbPut(rec){const db=await idbOpen();return await new Promise((resolve,reject)=>{const tx=db.transaction(IDB_STORE,'readwrite');tx.objectStore(IDB_STORE).put(JSON.parse(JSON.stringify(rec)));tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>{db.close();reject(tx.error)}})}
 async function idbGet(id){const db=await idbOpen();return await new Promise((resolve,reject)=>{const tx=db.transaction(IDB_STORE,'readonly'),r=tx.objectStore(IDB_STORE).get(id);r.onsuccess=()=>{db.close();resolve(r.result||null)};r.onerror=()=>{db.close();reject(r.error)}})}
 async function idbDelete(id){const db=await idbOpen();return await new Promise((resolve,reject)=>{const tx=db.transaction(IDB_STORE,'readwrite');tx.objectStore(IDB_STORE).delete(id);tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>{db.close();reject(tx.error)}})}
 function lightRecord(rec){const x=JSON.parse(JSON.stringify(rec));Object.values(x.items||{}).forEach(d=>{if(d)d.photos=[]});return x}
-async function migrateLegacyStorage(){const a=records();if(!a.length)return;let changed=false;for(const r of a){const hasPhotos=Object.values(r.items||{}).some(d=>(d?.photos||[]).length);if(hasPhotos){try{await idbPut(r);changed=true}catch(e){console.error('No se pudo migrar',r.id,e)}}}if(changed){try{writeRecords(a.map(lightRecord))}catch(e){console.error('No se pudo liberar localStorage',e)}}}
+async function migrateLegacyStorage(){for(const r of records()){const hasPhotos=Object.values(r.items||{}).some(d=>(d?.photos||[]).length);if(hasPhotos){try{if(!await idbGet(r.id))await idbPut(r)}catch(e){console.error('No se pudo respaldar',r.id,e)}}}}
 function localDateISO(){const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())}
 function localDateDisplay(){const d=new Date(),p=n=>String(n).padStart(2,'0');return p(d.getDate())+'/'+p(d.getMonth()+1)+'/'+d.getFullYear()}
 function splitDate(v){const s=String(v||'').trim();let m=s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);if(m)return{d:m[1],m:m[2],y:m[3]};m=s.match(/^(\d{4})-(\d{2})-(\d{2})$/);if(m)return{d:m[3],m:m[2],y:m[1]};const n=new Date(),p=x=>String(x).padStart(2,'0');return{d:p(n.getDate()),m:p(n.getMonth()+1),y:String(n.getFullYear())}}
@@ -28,10 +28,10 @@ function bindItem(el,key){el.querySelectorAll('.status button').forEach(b=>b.onc
 async function compress(file){const draw=src=>{const max=850,s=Math.min(1,max/Math.max(src.width,src.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(src.width*s));c.height=Math.max(1,Math.round(src.height*s));c.getContext('2d').drawImage(src,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.62)};if(window.createImageBitmap){try{const bm=await createImageBitmap(file,{imageOrientation:'from-image'});const out=draw(bm);bm.close?.();return out}catch(e){}}return await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{try{resolve(draw(im))}catch(e){reject(e)}};im.onerror=()=>reject(new Error('Formato de imagen no compatible con este navegador'));im.src=r.result};r.onerror=()=>reject(new Error('No se pudo leer la imagen'));r.readAsDataURL(file)})}
 function renderPhotos(el,key){const box=el.querySelector('.thumbs'),pics=current.items[key]?.photos||[];box.innerHTML='';pics.forEach((src,i)=>{const w=document.createElement('div');w.className='thumb';w.innerHTML=`<img src="${src}" alt="Foto de revisión"><button type="button">×</button>`;w.querySelector('img').onclick=()=>{$('#fullPhoto').src=src;$('#photoModal').classList.remove('hidden')};w.querySelector('button').onclick=ev=>{ev.stopPropagation();pics.splice(i,1);renderPhotos(el,key);saveNow(true)};box.appendChild(w)})}
 function collect(){if(!current)return;$$('[data-meta]').forEach(i=>current.meta[i.dataset.meta]=i.value);current.meta.fecha=dateFromParts()||current.meta.fecha||localDateDisplay();current.conclusion=$('#conclusion').value;$$('.item').forEach(el=>{const key=el.dataset.key,x=current.items[key]||{photos:[],extras:{}};x.photos=x.photos||[];x.status=el.querySelector('.status .active')?.dataset.v||'';x.obs=el.querySelector('.obs').value;x.extras={};el.querySelectorAll('[data-extra]').forEach(i=>x.extras[i.dataset.extra]=i.value);current.items[key]=x})}
-async function saveNow(silent=false){if(!current)return;collect();current.updated=new Date().toISOString();try{await idbPut(current);let a=records(),i=a.findIndex(x=>x.id===current.id),lite=lightRecord(current);if(i<0)a.unshift(lite);else a[i]=lite;writeRecords(a);if(typeof window.cfAutoSave==='function')window.cfAutoSave(JSON.parse(JSON.stringify(current)));localStorage.setItem(ACTIVE,current.id);$('#saveState').textContent='Guardado ✓ '+new Date().toLocaleTimeString('es-CL',{hour:'2-digit',minute:'2-digit'});if(!silent)alert('Revisión guardada.')}catch(e){console.error(e);$('#saveState').textContent='Error al guardar';if(!silent)alert('No se pudo guardar la revisión. El almacenamiento local del navegador no está disponible.')}}
+async function saveNow(silent=false){if(!current)return;collect();current.updated=new Date().toISOString();try{await idbPut(current);let a=records(),i=a.findIndex(x=>x.id===current.id),lite=lightRecord(current);if(i<0)a.unshift(lite);else a[i]=lite;await writeRecords(a);if(typeof window.cfAutoSave==='function')window.cfAutoSave(JSON.parse(JSON.stringify(current)));await CFStore.setItem(ACTIVE,current.id);$('#saveState').textContent='Guardado ✓ '+new Date().toLocaleTimeString('es-CL',{hour:'2-digit',minute:'2-digit'});if(!silent)alert('Revisión guardada.')}catch(e){console.error(e);$('#saveState').textContent='Error al guardar';if(!silent)alert('No se pudo guardar la revisión. El almacenamiento local del navegador no está disponible.')}}
 function schedule(){clearTimeout(timer);$('#saveState').textContent='Guardando…';timer=setTimeout(()=>saveNow(true),300)}
-async function openRecord(id){let r=null;try{r=await idbGet(id)}catch(e){console.error(e)}if(!r)r=records().find(x=>x.id===id);if(!r)return alert('No se encontró la revisión.');current=JSON.parse(JSON.stringify(r));localStorage.setItem(ACTIVE,id);showForm()}
-async function deleteRecord(id){if(!confirm('¿Eliminar esta revisión?'))return;try{await idbDelete(id)}catch(e){console.error(e)}writeRecords(records().filter(x=>x.id!==id));if(localStorage.getItem(ACTIVE)===id)localStorage.removeItem(ACTIVE);renderHistory()}
+async function openRecord(id){let r=null;try{r=await idbGet(id)}catch(e){console.error(e)}if(!r)r=records().find(x=>x.id===id);if(!r)return alert('No se encontró la revisión.');current=JSON.parse(JSON.stringify(r));await CFStore.setItem(ACTIVE,id);showForm()}
+async function deleteRecord(id){if(!confirm('¿Eliminar esta revisión?'))return;try{await idbDelete(id)}catch(e){console.error(e)}await writeRecords(records().filter(x=>x.id!==id));if(CFStore.getItem(ACTIVE)===id)await CFStore.removeItem(ACTIVE);renderHistory()}
 function renderHistory(){const a=records(),h=$('#historyList');if(!a.length){h.innerHTML='<div class="empty">Aún no hay revisiones guardadas.</div>';return}h.innerHTML=a.map(x=>`<div class="history-card"><div class="title">${esc(x.meta?.patente||'Sin patente')} · ${esc(x.meta?.marca||'')} ${esc(x.meta?.modelo||'')}</div><small>${esc(x.meta?.cliente||'Sin cliente')} · ${x.updated?new Date(x.updated).toLocaleString('es-CL'):''}</small><div class="history-actions"><button onclick="openRecord('${x.id}')">Abrir / continuar</button><button class="danger" onclick="deleteRecord('${x.id}')">Eliminar</button></div></div>`).join('')}
 function counts(){let c={ok:0,warn:0,bad:0,na:0};$$('.status .active').forEach(b=>c[b.dataset.v]++);$('#okCount').textContent=c.ok;$('#warnCount').textContent=c.warn;$('#badCount').textContent=c.bad;$('#naCount').textContent=c.na}
 function prepareReport(){saveNow(true);$('#printFolio').textContent='Folio: '+current.id+' · Fecha informe: '+new Date().toLocaleDateString('es-CL');$$('.item').forEach(el=>{const d=current.items[el.dataset.key]||{};el.classList.toggle('print-hide',!(['ok','warn','bad'].includes(d.status)||((d.photos||[]).length>0)))});$$('.section').forEach(sec=>sec.classList.toggle('print-hide',![...sec.querySelectorAll('.item')].some(el=>!el.classList.contains('print-hide'))))}
@@ -39,7 +39,7 @@ function clearReportFilter(){$$('.item,.section').forEach(el=>el.classList.remov
 $('#createBtn').onclick=create;$('#refreshBtn').onclick=renderHistory;$('#backBtn').onclick=showHome;$('#navHistory').onclick=showHome;$('#navSave').onclick=()=>saveNow(false);
 $('#navPdf').onclick=()=>{prepareReport();window.print();setTimeout(clearReportFilter,500)};
 $('#navTop').onclick=()=>scrollTo({top:0,behavior:'smooth'});$$('[data-meta]').forEach(i=>i.oninput=schedule);[['#fechaDia',2,'#fechaMes'],['#fechaMes',2,'#fechaAno'],['#fechaAno',4,null]].forEach(([sel,max,next])=>{const i=$(sel);i.oninput=()=>{i.value=i.value.replace(/\D/g,'').slice(0,max);current.meta.fecha=dateFromParts();schedule();if(next&&i.value.length===max)$(next).focus()}});$('#conclusion').oninput=schedule;
-window.openRecord=openRecord;window.deleteRecord=deleteRecord;(async()=>{await migrateLegacyStorage();renderHistory()})();
+window.openRecord=openRecord;window.deleteRecord=deleteRecord;(async()=>{await CFStore.ready;await migrateLegacyStorage();renderHistory()})();
 const closePhotoModal=()=>{$('#photoModal').classList.add('hidden');$('#fullPhoto').src=''};$('#closePhoto').onclick=closePhotoModal;$('#photoModal').onclick=e=>{if(e.target.id==='photoModal')closePhotoModal()};
 
 /* V10: Google Drive, permiso restringido drive.file */
@@ -51,7 +51,7 @@ function safeFilePart(v){return String(v||'').trim().replace(/[\\/:*?"<>|]+/g,'-
 function driveFileName(){const m=current?.meta||{},date=dateForFile(m.fecha);return `${date}_${safeFilePart(m.patente)}_${safeFilePart(m.marca)}_${safeFilePart(m.modelo)}.pdf`}
 async function ensureDriveToken(){if(driveAccessToken)return driveAccessToken;if(!window.google?.accounts?.oauth2)throw new Error('Google todavía está cargando. Intenta nuevamente en unos segundos.');return await new Promise((resolve,reject)=>{const tc=google.accounts.oauth2.initTokenClient({client_id:GOOGLE_CLIENT_ID,scope:DRIVE_SCOPE,callback:r=>{if(r.error)return reject(new Error(r.error));driveAccessToken=r.access_token;resolve(driveAccessToken)}});tc.requestAccessToken({prompt:'consent'})})}
 async function driveFetch(url,opt={}){const token=await ensureDriveToken();opt.headers={...(opt.headers||{}),Authorization:'Bearer '+token};let r=await fetch(url,opt);if(r.status===401){driveAccessToken='';opt.headers.Authorization='Bearer '+await ensureDriveToken();r=await fetch(url,opt)}if(!r.ok)throw new Error((await r.text())||('Google Drive respondió '+r.status));return r}
-async function getOrCreateDriveFolder(){let id=localStorage.getItem(DRIVE_FOLDER_KEY);if(id){try{await driveFetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?fields=id,name,trashed');return id}catch(e){localStorage.removeItem(DRIVE_FOLDER_KEY)}}const r=await driveFetch('https://www.googleapis.com/drive/v3/files?fields=id,name',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Cero Falla Revisiones',mimeType:'application/vnd.google-apps.folder'})});const d=await r.json();localStorage.setItem(DRIVE_FOLDER_KEY,d.id);return d.id}
+async function getOrCreateDriveFolder(){let id=CFStore.getItem(DRIVE_FOLDER_KEY);if(id){try{await driveFetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?fields=id,name,trashed');return id}catch(e){await CFStore.removeItem(DRIVE_FOLDER_KEY)}}const r=await driveFetch('https://www.googleapis.com/drive/v3/files?fields=id,name',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Cero Falla Revisiones',mimeType:'application/vnd.google-apps.folder'})});const d=await r.json();await CFStore.setItem(DRIVE_FOLDER_KEY,d.id);return d.id}
 async function makePdfBlob(){
   prepareReport();
   const {jsPDF}=window.jspdf,pdf=new jsPDF('p','mm','a4');
@@ -207,19 +207,19 @@ function vehicleFolderName(){
 }
 async function findOrCreateVehicleFolder(parentId){
   const key='CF_VEHICLE_FOLDER_'+vehicleFolderName();
-  let id=localStorage.getItem(key);
+  let id=CFStore.getItem(key);
   if(id){
     try{
       const r=await driveFetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?fields=id,name,trashed,parents');
       const d=await r.json();
       if(!d.trashed && (d.parents||[]).includes(parentId)) return id;
     }catch(e){}
-    localStorage.removeItem(key);
+    await CFStore.removeItem(key);
   }
   const meta={name:vehicleFolderName(),mimeType:'application/vnd.google-apps.folder',parents:[parentId]};
   const r=await driveFetch('https://www.googleapis.com/drive/v3/files?fields=id,name',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(meta)});
   const d=await r.json();
-  localStorage.setItem(key,d.id);
+  await CFStore.setItem(key,d.id);
   return d.id;
 }
 async function uploadPdfToDrive(blob){
